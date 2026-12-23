@@ -145,4 +145,4 @@ async def _async_deregister(hass: HomeAssistant, entry: AmazonConfigEntry) -> No
             ):
                 _LOGGER.debug("Amazon did not accept the device deregistration")
     except (aiohttp.ClientError, TimeoutError, AmazonApiError, AmazonAuthError) as err:
-        _LOGGER.debug("Could not deregister the device with Amazon: %r", err)
+        _LOGGER.debug("Could not deregister the device with Amazon: %s", type(err).__name__)

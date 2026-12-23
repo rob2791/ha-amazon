@@ -65,9 +65,18 @@ from .pages import (
     parse_track_link,
     parse_track_page,
     read_page_state,
+    retained_status_state,
     state_timezone,
 )
 from .parcels import delivered_at, parse_iso, resolve_status, warn_once
+from .security import (
+    MAX_PAGE_REDIRECTS,
+    MAX_PHOTO_BYTES,
+    REDIRECT_STATUSES,
+    photo_url,
+    storefront_url,
+    validate_domain,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -124,6 +133,7 @@ class AmazonClient:
         self, domain: str, refresh_token: str, session: aiohttp.ClientSession
     ) -> None:
         """Initialise with the storefront, stored token and per-entry session."""
+        validate_domain(domain)
         self._domain = domain
         self._refresh_token = refresh_token
         self._session = session
@@ -232,12 +242,18 @@ class AmazonClient:
         )
         jar = self._session.cookie_jar
         for item in cookies:
+            if item["domain"].lstrip(".").lower() not in (
+                self._domain,
+                f"www.{self._domain}",
+            ):
+                continue
             cookie: SimpleCookie = SimpleCookie()
             name = item["Name"]
             cookie[name] = str(item["Value"]).strip('"')
             cookie[name]["domain"] = item["domain"]
             cookie[name]["path"] = item.get("Path") or "/"
-            cookie[name]["secure"] = bool(item.get("Secure", True))
+            cookie[name]["secure"] = True
+            cookie[name]["httponly"] = True
             jar.update_cookies(cookie, URL(f"https://www.{self._domain}/"))
 
     async def _fetch_page(
@@ -266,34 +282,47 @@ class AmazonClient:
         if self._requests:
             await asyncio.sleep(REQUEST_PAUSE_SECONDS)
         self._requests += 1
-        url = path if path.startswith("http") else f"https://www.{self._domain}{path}"
+        url = storefront_url(self._domain, path)
         sent = {"User-Agent": WEB_USER_AGENT, **(headers or {})}
-        request = (
-            self._session.post(url, data=form, headers=sent)
-            if form is not None
-            else self._session.get(url, headers=sent)
-        )
-        async with request as response:
-            status = response.status
-            if status in (401, 403):
-                raise AmazonAuthError(f"HTTP {status}", status_code=status)
-            if status in (429, 503):
-                _LOGGER.debug("Amazon answered HTTP %s for %s", status, URL(url).path)
-                header = response.headers.get("Retry-After")
-                try:
-                    retry_after = float(header) if header else None
-                except ValueError:
-                    retry_after = None  # an HTTP-date; the coordinator backs off itself
-                raise AmazonApiError(
-                    f"HTTP {status}", status_code=status, retry_after=retry_after
-                )
-            if status != 200:
-                raise AmazonApiError(f"HTTP {status}", status_code=status)
-            landed_on = response.url.path
-            page = await response.text()
-        if "/ap/signin" in landed_on or looks_signed_out(page):
-            raise AmazonAuthError("redirected to sign-in")
-        return page, landed_on
+        for _ in range(MAX_PAGE_REDIRECTS + 1):
+            request = (
+                self._session.post(url, data=form, headers=sent, allow_redirects=False)
+                if form is not None
+                else self._session.get(url, headers=sent, allow_redirects=False)
+            )
+            async with request as response:
+                if response.status in REDIRECT_STATUSES:
+                    location = response.headers.get("Location")
+                    if not location:
+                        raise AmazonApiError("redirect without destination")
+                    destination = storefront_url(self._domain, location, base=url)
+                    if "/ap/signin" in URL(destination).path:
+                        raise AmazonAuthError("redirected to sign-in")
+                    if form is not None:
+                        raise AmazonApiError("unexpected redirect of authenticated POST")
+                    url = destination
+                    continue
+                status = response.status
+                if status in (401, 403):
+                    raise AmazonAuthError(f"HTTP {status}", status_code=status)
+                if status in (429, 503):
+                    _LOGGER.debug("Amazon answered HTTP %s for %s", status, URL(url).path)
+                    header = response.headers.get("Retry-After")
+                    try:
+                        retry_after = float(header) if header else None
+                    except ValueError:
+                        retry_after = None  # an HTTP-date; the coordinator backs off itself
+                    raise AmazonApiError(
+                        f"HTTP {status}", status_code=status, retry_after=retry_after
+                    )
+                if status != 200:
+                    raise AmazonApiError(f"HTTP {status}", status_code=status)
+                landed_on = response.url.path
+                page = await response.text()
+            if "/ap/signin" in landed_on or looks_signed_out(page):
+                raise AmazonAuthError("redirected to sign-in")
+            return page, landed_on
+        raise AmazonApiError("too many Amazon redirects")
 
     async def _fetch_tiles(self, today: date) -> list[OrderTile]:
         """Read the orders page, falling back to the legacy history path."""
@@ -525,7 +554,10 @@ class AmazonClient:
             # stays, or it would be read again on every start.
             if "seller" not in item[3]:
                 continue
-            final[key] = item[3]
+            final[key] = {
+                **item[3],
+                "page_state": retained_status_state(item[3].get("page_state") or {}),
+            }
             if item[4] is True:
                 photos.add(key)
         self._final = final
@@ -556,7 +588,11 @@ class AmazonClient:
             if at is None:
                 continue
             key = (item[0], item[1], item[2])
-            self._last.setdefault(key, _Read(item[3], at, resolve_status(item[3])))
+            record = {
+                **item[3],
+                "page_state": retained_status_state(item[3].get("page_state") or {}),
+            }
+            self._last.setdefault(key, _Read(record, at, resolve_status(record)))
 
     def limit_photo_rereads(self, shipments: set[tuple[Any, Any, Any]]) -> None:
         """Read again only the restored shipments whose photo will be shown."""
@@ -730,12 +766,25 @@ class AmazonClient:
 
     async def async_fetch_photo(self, url: str) -> tuple[bytes, str | None]:
         """Download a delivery photo; the link is signed, so it needs no sign-in."""
-        async with self._session.get(url) as response:
+        url = photo_url(url)
+        async with self._session.get(url, allow_redirects=False) as response:
             if response.status != 200:
                 raise AmazonApiError(
                     f"HTTP {response.status}", status_code=response.status
                 )
-            return await response.read(), response.content_type
+            if response.content_type not in {"image/jpeg", "image/png", "image/webp"}:
+                raise AmazonApiError("unexpected delivery photo content type")
+            if (
+                response.content_length is not None
+                and response.content_length > MAX_PHOTO_BYTES
+            ):
+                raise AmazonApiError("delivery photo exceeds size limit")
+            data = bytearray()
+            async for chunk in response.content.iter_chunked(64 * 1024):
+                if len(data) + len(chunk) > MAX_PHOTO_BYTES:
+                    raise AmazonApiError("delivery photo exceeds size limit")
+                data.extend(chunk)
+            return bytes(data), response.content_type
 
     async def async_live_location(self, tracking_id: str) -> LiveReading | None:
         """Ask the live map where the driver bringing a parcel is.
@@ -767,6 +816,7 @@ class AmazonClient:
         async with self._session.post(
             f"https://www.{self._domain}{LIVE_LOCATION_PATH}",
             data={"trackingId": tracking_id, "csrfToken": token},
+            allow_redirects=False,
             headers={
                 "User-Agent": WEB_USER_AGENT,
                 "Accept": "application/json",
@@ -783,9 +833,9 @@ class AmazonClient:
                 )
             try:
                 return await response.json(content_type=None)
-            except ValueError as err:
-                # A sign-in page instead of JSON; the next poll deals with it.
-                raise AmazonLiveRefusedError("live map answered no JSON") from err
+            except ValueError:
+                # Never include response text or map tokens in errors.
+                raise AmazonLiveRefusedError("live map answered no JSON") from None
 
     def _is_final(
         self, key: _ShipmentKey, tiles: list[OrderTile], read: _Read, today: date

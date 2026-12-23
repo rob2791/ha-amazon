@@ -51,7 +51,7 @@ def _entry(**options) -> MockConfigEntry:
             CONF_REFRESH_TOKEN: "refresh",
             CONF_DEVICE_SERIAL: "SERIAL",
         },
-        options=options,
+        options={CONF_HAND_OFF: True, **options},
     )
 
 

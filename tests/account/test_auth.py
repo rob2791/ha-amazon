@@ -344,3 +344,33 @@ async def test_deregister_refused_everywhere_is_false():
     session.add("POST", "/auth/deregister", FakeResponse(401, None))
 
     assert await deregister_device(session, DOMAIN, "tok") is False
+
+
+@pytest.mark.parametrize("url", [
+    "https://evil.example/ap/maplanding?openid.oa2.authorization_code=CODE",
+    "https://www.amazon.com.evil.example/ap/maplanding?openid.oa2.authorization_code=CODE",
+    "http://www.amazon.com/ap/maplanding?openid.oa2.authorization_code=CODE",
+    "https://www.amazon.com@evil.example/ap/maplanding?openid.oa2.authorization_code=CODE",
+    "https://www.amazon.com/ap/other?openid.oa2.authorization_code=CODE",
+    "https://www.amazon.com/ap/maplanding?openid.oa2.authorization_code=A&openid.oa2.authorization_code=B",
+])
+def test_callback_rejects_untrusted_or_ambiguous_urls(url):
+    assert extract_authorization_code(url) is None
+
+
+async def test_registration_does_not_follow_redirects():
+    session = FakeSession()
+    session.add("POST", "/auth/register", FakeResponse(
+        307, headers={"Location": "https://evil.example/"}
+    ))
+    with pytest.raises(AmazonApiError):
+        await register_device(session, DOMAIN, "S", "v", "c")
+    assert all(not kwargs["allow_redirects"] for _, _, kwargs in session.calls)
+    assert all("evil.example" not in url for _, url, _ in session.calls)
+
+
+async def test_cookie_exchange_rejects_unlisted_storefront():
+    session = FakeSession()
+    with pytest.raises(AmazonApiError):
+        await exchange_token_for_cookies(session, "evil.example", "refresh")
+    assert not session.calls

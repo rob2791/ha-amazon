@@ -466,7 +466,7 @@ def test_embedded_state_drops_the_third_party_map_key():
     info = parse_track_page(track_page(), TODAY)
     assert "hereMapsApiKey" not in info.state
     assert FAKE_MAPS_KEY not in str(info.state)
-    assert "customerId" in info.state
+    assert "customerId" not in info.state
 
 
 @pytest.mark.parametrize(
@@ -629,7 +629,7 @@ def test_broken_state_json_is_ignored():
 
 def test_minimal_state_objects_are_read():
     page = '<script type="a-state" data-a-state="page-state">{"a": 1}</script>'
-    assert parse_track_page(page, TODAY).state == {"a": 1}
+    assert parse_track_page(page, TODAY).state == {}
     page = '<script type="a-state" data-a-state="page-state">{}</script>'
     assert parse_track_page(page, TODAY).state == {}
 
@@ -1837,7 +1837,7 @@ def test_amazon_com_drops_the_map_key_in_its_own_casing():
     page = track_page().replace("hereMapsApiKey", "hereMapsAPIKey")
     info = parse_track_page(page, TODAY)
     assert FAKE_MAPS_KEY not in str(info.state)
-    assert "customerId" in info.state
+    assert "customerId" not in info.state
 
 
 @pytest.mark.parametrize(
@@ -2151,3 +2151,22 @@ def test_without_a_grouping_only_a_single_seller_is_taken():
     two = _merchant("Vendu par : A", None) + _merchant("Vendu par : B", None)
     assert parse_seller(two, "T1") is None
     assert parse_seller("<html></html>", "T1") is None
+
+
+def test_embedded_state_drops_unknown_nested_and_top_level_secrets():
+    state = {
+        "customerId": "private-customer",
+        "refreshToken": "private-token",
+        "progressTracker": {
+            "lastReachedMilestone": "DELIVERED",
+            "private": "private-nested",
+        },
+        "promise": {"promiseMessage": "Arriving today 3 PM - 5 PM", "token": "secret"},
+        "shortStatus": "DELIVERED",
+    }
+    info = _parse_track_page(track_page(), TODAY, None, state)
+    assert info.state == {
+        "progressTracker": {"lastReachedMilestone": "DELIVERED"},
+        "promise": {"promiseMessage": "Arriving today 3 PM - 5 PM"},
+        "shortStatus": "DELIVERED",
+    }

@@ -459,9 +459,8 @@ class AmazonCoordinator(DataUpdateCoordinator[list[dict]]):
     async def _async_poll(self) -> list[dict]:
         """Fetch the account's parcels and split into active vs delivered.
 
-        ``aiohttp.ClientError`` and a non-429 ``AmazonApiError`` are
-        deliberately not caught — ``DataUpdateCoordinator`` turns those into
-        a failed update and the wrapper above reschedules it. An expired session needs
+        Network errors are converted to safe messages before HA logs them.
+        Non-rate-limit API errors propagate. An expired session needs
         special handling, because retrying it forever would never recover; a
         429 needs its own handling too, for the backoff.
         """
@@ -480,8 +479,11 @@ class AmazonCoordinator(DataUpdateCoordinator[list[dict]]):
             # The first refresh holds up setup: it reads the order list and
             # leaves what was read before the restart for the catch-up.
             raws = await self._client.async_get_parcels(starting=self._known is None)
-        except AmazonAuthError as err:
-            raise ConfigEntryAuthFailed("Amazon session expired") from err
+        except AmazonAuthError:
+            raise ConfigEntryAuthFailed("Amazon session expired") from None
+        except (aiohttp.ClientError, TimeoutError) as err:
+            # aiohttp exception strings may contain signed URLs or request data.
+            raise UpdateFailed(f"Amazon connection failed ({type(err).__name__})") from None
         except AmazonApiError as err:
             if err.status_code not in (429, 503):
                 raise

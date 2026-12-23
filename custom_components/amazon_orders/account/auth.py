@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
 from uuid import uuid4
@@ -14,6 +14,7 @@ import aiohttp
 
 from ..const import SIGN_IN_LANGUAGE
 from .errors import AmazonApiError, AmazonAuthError
+from .security import validate_domain
 
 APP_NAME = "Alexa Media Player"
 # Shown in the user's Amazon device list; distinct so it is not mistaken for Alexa Media Player.
@@ -41,8 +42,8 @@ _TOKEN_FIELDS = {
 class DeviceRegistration:
     """What a successful device registration hands back."""
 
-    refresh_token: str
-    access_token: str
+    refresh_token: str = field(repr=False)
+    access_token: str = field(repr=False)
     expires_in: int
     customer_id: str | None = None
     customer_name: str | None = None
@@ -94,14 +95,24 @@ def build_sign_in_url(domain: str, serial: str, verifier: str) -> str:
 def extract_authorization_code(landing_url: str) -> str | None:
     """Return the authorization code from the pasted landing URL, if any."""
     try:
-        query = parse_qs(urlparse(landing_url.strip()).query)
+        parsed = urlparse(landing_url.strip())
+        if (
+            parsed.scheme != "https"
+            or parsed.netloc != "www.amazon.com"
+            or parsed.path != "/ap/maplanding"
+            or parsed.params
+            or parsed.fragment
+        ):
+            return None
+        query = parse_qs(parsed.query, keep_blank_values=True)
     except ValueError:
         return None
-    values = query.get("openid.oa2.authorization_code")
-    return values[0] if values else None
+    values = query.get("openid.oa2.authorization_code", [])
+    return values[0] if len(values) == 1 and values[0] else None
 
 
 def _api_hosts(domain: str) -> list[str]:
+    validate_domain(domain)
     return list(dict.fromkeys([f"api.{domain}", FALLBACK_API_HOST]))
 
 
@@ -126,7 +137,9 @@ async def _post_api(
     last_error: aiohttp.ClientError | TimeoutError | None = None
     for host in _api_hosts(domain):
         try:
-            async with session.post(f"https://{host}{path}", **request) as response:
+            async with session.post(
+                f"https://{host}{path}", allow_redirects=False, **request
+            ) as response:
                 if response.status == 200:
                     return host, await _json_object(response)
                 statuses.append(response.status)
@@ -144,8 +157,8 @@ async def _post_api(
 async def _json_object(response: aiohttp.ClientResponse) -> dict[str, Any]:
     try:
         payload = await response.json(content_type=None)
-    except ValueError as err:
-        raise AmazonApiError(f"unparseable body ({err})") from err
+    except ValueError:
+        raise AmazonApiError("unparseable response body") from None
     if not isinstance(payload, dict):
         raise AmazonApiError("unexpected body (not a JSON object)")
     return payload
@@ -243,6 +256,7 @@ async def deregister_device(
                 f"https://{host}/auth/deregister",
                 json={"requested_deregister_type": "deregister_device"},
                 headers={"Authorization": f"Bearer {access_token}"},
+                allow_redirects=False,
             ) as response:
                 if response.status == 200:
                     return True
@@ -259,6 +273,7 @@ async def exchange_token_for_cookies(
     Each returned dict carries ``domain`` plus the cookie's ``Name``,
     ``Value``, ``Path``, ``Secure`` and ``HttpOnly`` fields.
     """
+    validate_domain(domain)
     data = {
         **_TOKEN_FIELDS,
         "domain": f".{domain}",
@@ -267,7 +282,9 @@ async def exchange_token_for_cookies(
         "source_token_type": "refresh_token",
     }
     async with session.post(
-        f"https://www.{domain}/ap/exchangetoken/cookies", data=data
+        f"https://www.{domain}/ap/exchangetoken/cookies",
+        data=data,
+        allow_redirects=False,
     ) as response:
         if _is_rejection(response.status):
             raise AmazonAuthError(

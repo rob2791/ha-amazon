@@ -100,7 +100,7 @@ async def test_user_flow_shows_the_sign_in_link_then_creates_the_entry(hass):
 
     # The hand-off choice is the last step, shown pre-ticked.
     assert result["step_id"] == "hand_off"
-    assert result["data_schema"]({})[CONF_HAND_OFF] is True
+    assert result["data_schema"]({})[CONF_HAND_OFF] is False
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_HAND_OFF: True}
     )
