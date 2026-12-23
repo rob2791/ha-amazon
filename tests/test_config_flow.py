@@ -98,7 +98,7 @@ async def test_user_flow_shows_the_sign_in_link_then_creates_the_entry(hass):
             result["flow_id"], {CONF_LANDING_URL: LANDING}
         )
 
-    # The hand-off choice is the last step, shown pre-ticked.
+    # The hand-off choice is the last step, shown unticked.
     assert result["step_id"] == "hand_off"
     assert result["data_schema"]({})[CONF_HAND_OFF] is False
     result = await hass.config_entries.flow.async_configure(
@@ -107,6 +107,7 @@ async def test_user_flow_shows_the_sign_in_link_then_creates_the_entry(hass):
 
     assert result["type"] == "create_entry"
     assert result["options"][CONF_HAND_OFF] is True
+    assert result["result"].minor_version == 2
     assert result["title"] == f"{COUNTRY} · Sam"
     assert result["result"].unique_id == f"{COUNTRY}:{CUSTOMER}"
     assert result["data"][CONF_COUNTRY] == COUNTRY

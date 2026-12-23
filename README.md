@@ -271,6 +271,7 @@ A ready-to-paste automation is in [`examples/automations/notify_with_delivery_ph
 
 Things to know:
 
+- **Security-hardened fork:** Photos may stop working on US and other storefronts until their exact download hosts and real response types are verified. See [security hardening](docs/security-hardening.md). Unknown hosts fail closed.
 - **Only Amazon's own fleet.** A parcel carried by Dragonfly, DHL or Colis Privé has no photo and no entity.
 - **It lasts as long as the parcel is in the delivered list** (see the retention option). The entity then goes away.
 - **Right after Home Assistant starts, the photo can take a moment to load.** It is downloaded in the background so it doesn't hold up the start.

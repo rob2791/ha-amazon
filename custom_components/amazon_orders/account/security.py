@@ -5,7 +5,8 @@ from urllib.parse import urljoin, urlsplit
 from ..const import COUNTRY_DOMAINS
 from .errors import AmazonApiError
 
-# Only the documented/fixture-backed delivery-photo endpoint is allowed.
+# Only the upstream fixture-backed delivery-photo endpoint is allowed.
+# Real storefront hostnames remain unverified, including the US.
 # Do not allow *.amazonaws.com: those hosts can be controlled by anyone.
 PHOTO_HOSTS = frozenset({"gb-prod-temp.s3.eu-west-1.amazonaws.com"})
 MAX_PHOTO_BYTES = 10 * 1024 * 1024

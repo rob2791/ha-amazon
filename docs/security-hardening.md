@@ -11,8 +11,13 @@ unofficial device authorization flow. It is not a security certification.
 - Restrict delivery-photo downloads to the exact S3 hostname represented by
   the upstream fixture, not arbitrary S3 buckets. Reject redirects, unexpected
   image types and bodies exceeding 10 MiB even with no Content-Length.
-  Other legitimate photo hosts, including US hosts, may be rejected until
-  independently verified and explicitly added. Never add a blanket AWS wildcard.
+  No live storefront photo hostname or response MIME type has been verified.
+  Upstream issue [#63](https://github.com/ha-parcel-integrations/ha-amazon/issues/63)
+  confirms US photos worked upstream, but the actual URLs were shared privately.
+  US (and other storefronts') photos may stop working in this fork. Never add a
+  blanket AWS wildcard. JPEG, PNG and WebP are accepted; generic octet-stream
+  responses are accepted only when their bounded body starts with a matching
+  raster signature. Other formats or MIME types remain blocked.
 - Force imported website cookies to be Secure and HttpOnly and reject unrelated
   cookie domains. Keep token values out of registration reprs and sensitive
   network exception strings out of normal coordinator logs.
@@ -20,7 +25,10 @@ unofficial device authorization flow. It is not a security certification.
   status fields needed after parsing. Historic backups and recorder history
   can still contain data from earlier versions.
 - Carrier hand-off is now off by default for new entries; existing opt-in
-  settings remain unchanged. Live tracking and history remain opt-in.
+  settings remain unchanged. A version 1.1 to 1.2 config-entry migration saves
+  the previous implicit True for entries missing that option, without changing
+  explicit opt-outs or other options. New entries use the unticked default.
+  Live tracking and history remain opt-in.
 
 ## Remaining risks and installation gate
 
@@ -45,4 +53,7 @@ review upstream changes before merging. The inherited release/validation
 workflows reference upstream shared workflows: keep automatic release disabled
 on the personal fork or review and pin those workflows before enabling them.
 
-No real Amazon account credentials are needed for the synthetic tests.
+No real Amazon account credentials are needed for the tests. The follow-up review
+verified the shared global sign-in callback, storefront domain tuple, retained
+status fields and the poll rescheduling wrapper in source. Regression tests cover
+these and the migration; full pytest execution remains outstanding.

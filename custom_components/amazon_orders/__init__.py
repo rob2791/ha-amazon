@@ -16,7 +16,7 @@ from .account.auth import deregister_device, refresh_access_token
 from .account.client import AmazonClient
 from .account.coordinator import AmazonCoordinator, business_lines_store
 from .account.errors import AmazonApiError, AmazonAuthError
-from .const import CONF_COUNTRY, CONF_REFRESH_TOKEN, DOMAIN, PLATFORMS
+from .const import CONF_COUNTRY, CONF_HAND_OFF, CONF_REFRESH_TOKEN, DOMAIN, PLATFORMS
 from .contents import ContentsStore
 from .handoff import HandOff, async_clear_issues
 from .services import async_setup_services, async_unload_services
@@ -37,6 +37,19 @@ class AmazonData:
 
 
 type AmazonConfigEntry = ConfigEntry[AmazonData]
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: AmazonConfigEntry) -> bool:
+    """Preserve the effective hand-off setting from before the default changed."""
+    if entry.version != 1:
+        return False
+    if entry.minor_version < 2:
+        options = dict(entry.options)
+        # Version 1.1 used True when the option was missing. Never override an
+        # explicit opt-out, and do not apply this default to new entries.
+        options.setdefault(CONF_HAND_OFF, True)
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AmazonConfigEntry) -> bool:

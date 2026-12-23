@@ -321,7 +321,11 @@ def _drop_private(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def retained_status_state(state: dict[str, Any]) -> dict[str, Any]:
-    """Only status fields are needed after parsing a shipment."""
+    """Retain only inputs to resolve_status and assumed_delivered_on.
+
+    Milestone, promise date, delivery window, stops and tracking ID are
+    already derived onto the shipment record; live tokens stay in memory.
+    """
     if not isinstance(state, dict):
         return {}
     return {

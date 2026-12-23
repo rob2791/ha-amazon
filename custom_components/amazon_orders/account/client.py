@@ -772,7 +772,12 @@ class AmazonClient:
                 raise AmazonApiError(
                     f"HTTP {response.status}", status_code=response.status
                 )
-            if response.content_type not in {"image/jpeg", "image/png", "image/webp"}:
+            # Object storage can return the generic binary type. Only accept
+            # it when the bounded body has a recognized raster signature.
+            content_type = response.content_type
+            if content_type not in {
+                "image/jpeg", "image/png", "image/webp", "application/octet-stream"
+            }:
                 raise AmazonApiError("unexpected delivery photo content type")
             if (
                 response.content_length is not None
@@ -784,7 +789,16 @@ class AmazonClient:
                 if len(data) + len(chunk) > MAX_PHOTO_BYTES:
                     raise AmazonApiError("delivery photo exceeds size limit")
                 data.extend(chunk)
-            return bytes(data), response.content_type
+            if content_type == "application/octet-stream":
+                if data.startswith(b"\xff\xd8\xff"):
+                    content_type = "image/jpeg"
+                elif data.startswith(b"\x89PNG\r\n\x1a\n"):
+                    content_type = "image/png"
+                elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+                    content_type = "image/webp"
+                else:
+                    raise AmazonApiError("unexpected delivery photo content type")
+            return bytes(data), content_type
 
     async def async_live_location(self, tracking_id: str) -> LiveReading | None:
         """Ask the live map where the driver bringing a parcel is.

@@ -8,6 +8,7 @@ never fully stops, and a 429 triggers the backoff.
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+import aiohttp
 import pytest
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -389,3 +390,29 @@ def test_a_poll_just_before_an_anchor_does_not_loop():
         interval = _next_update_interval(early, HOT_INTERVAL_MINUTES, "entry-1")
         assert interval is not None
         assert early + interval - timedelta(seconds=1) > anchor
+
+
+@pytest.mark.parametrize("error_type", [aiohttp.ClientError, TimeoutError])
+async def test_network_failure_is_redacted_and_reschedules(hass, error_type):
+    entry = _entry()
+    entry.add_to_hass(hass)
+    client = fake_client()
+    client.async_get_parcels.side_effect = error_type("private-signed-url")
+    coordinator = AmazonCoordinator(hass, client, entry)
+    coordinator.update_interval = timedelta(hours=5, minutes=40)
+    noon = datetime(2026, 1, 15, 12, tzinfo=UTC)
+
+    with (
+        patch(
+            "custom_components.amazon_orders.account.coordinator.dt_util.now",
+            return_value=noon,
+        ),
+        pytest.raises(UpdateFailed) as excinfo,
+    ):
+        await coordinator._async_update_data()
+
+    assert str(excinfo.value) == f"Amazon connection failed ({error_type.__name__})"
+    assert excinfo.value.__suppress_context__
+    assert coordinator.update_interval == _next_update_interval(
+        noon, IDLE_INTERVAL_MINUTES, entry.entry_id
+    )

@@ -1791,15 +1791,17 @@ def _untrackable(
     exception: str = "UNTRACKABLE_STILL_EXPECTED_DELIVERED",
     short_status: str = "IN_TRANSIT",
 ) -> object:
-    info = parse_track_page(
-        track_page(
-            tracking_id=None, carrier=None, milestone=None, short_status=short_status
-        ),
+    return _parse_track_page(
+        track_page(tracking_id=None, carrier=None, milestone=None),
         TODAY,
+        ZoneInfo("Europe/Amsterdam"),
+        {
+            "timezone": "Europe/Amsterdam",
+            "shortStatus": short_status,
+            "exceptionStateIdentifier": exception,
+            "promise": {"promiseMessage": promise, "private": "discard"},
+        },
     )
-    info.state["exceptionStateIdentifier"] = exception
-    info.state["promise"] = {"promiseMessage": promise}
-    return info
 
 
 def test_untrackable_shipment_keeps_its_promised_day():
@@ -2170,3 +2172,41 @@ def test_embedded_state_drops_unknown_nested_and_top_level_secrets():
         "promise": {"promiseMessage": "Arriving today 3 PM - 5 PM"},
         "shortStatus": "DELIVERED",
     }
+
+
+def test_state_allowlist_keeps_all_inputs_for_non_us_live_tracking():
+    zone = ZoneInfo("Europe/Berlin")
+    read_at = datetime(2026, 10, 5, 10, tzinfo=zone)
+    state = {
+        "trackingId": "TBA123",
+        "timezone": "Europe/Berlin",
+        "shortStatus": "OUT_FOR_DELIVERY",
+        "exceptionStateIdentifier": "NOT_APPLICABLE",
+        "progressTracker": {"lastReachedMilestone": "OUT_FOR_DELIVERY", "token": "secret"},
+        "promise": {"promiseMessage": "Arriving today 2:00 PM - 4:30 PM", "token": "secret"},
+        "mapTracking": {"calloutMessage": "5 Stopps entfernt", "token": "secret"},
+        "customerId": "private",
+    }
+    info = _parse_track_page(
+        track_page(tracking_id=None, live_token=LIVE_TOKEN),
+        read_at.date(), zone, state,
+    )
+    tiles = parse_order_tiles(
+        orders_page(tile(ACTIVE_SHIPMENT, "Arriving today", None)), read_at.date()
+    )
+    record = build_record("amazon.de", tiles, track_path(ACTIVE_SHIPMENT), info, read_at=read_at)
+    assert info.timezone == "Europe/Berlin"
+    assert info.live_token == LIVE_TOKEN
+    assert record["tracking_id"] == "TBA123"
+    assert record["milestone"] == "OUT_FOR_DELIVERY"
+    assert record["stops_away"] == 5
+    assert record["delivery_window"] == [
+        "2026-10-05T14:00:00+02:00",
+        "2026-10-05T16:30:00+02:00",
+    ]
+    assert record["page_state"] == {
+        "shortStatus": "OUT_FOR_DELIVERY", "exceptionStateIdentifier": "NOT_APPLICABLE"
+    }
+    assert "secret" not in str(info.state)
+    assert LIVE_TOKEN not in str(record)
+    assert normalize_parcel(record)["status"] is ParcelStatus.OUT_FOR_DELIVERY

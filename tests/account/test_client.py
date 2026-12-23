@@ -2298,3 +2298,85 @@ async def test_delivery_photo_does_not_follow_redirect():
         await _client(session).async_fetch_photo(FAKE_PHOTO_URL)
     assert len(session.calls) == 1
     assert session.calls[0][2]["allow_redirects"] is False
+
+
+@pytest.mark.parametrize(
+    ("short_status", "exception_state", "promised_on", "expected", "final"),
+    [
+        ("OUT_FOR_DELIVERY", "NOT_APPLICABLE", None, ParcelStatus.OUT_FOR_DELIVERY, False),
+        ("PICKED_UP", "NOT_APPLICABLE", None, ParcelStatus.DELIVERED, True),
+        ("IN_TRANSIT", "UNTRACKABLE_POST_PROMISED_DELIVERY_DATE",
+         "2020-01-01", ParcelStatus.DELIVERED, True),
+    ],
+)
+def test_restored_legacy_page_state_retains_status_and_derived_fields(
+    short_status, exception_state, promised_on, expected, final
+):
+    client = _client(FakeSession())
+    record = {
+        "domain": "amazon.nl",
+        "order_id": ORDER_ID,
+        "shipment_id": "SHIPactive1",
+        "package_id": "1",
+        "tracking_id": "TBA1",
+        "seller": None,
+        "milestone": None,
+        "events": [],
+        "promised_on": promised_on,
+        "stops_away": 4,
+        "delivery_window": ["2026-10-05T15:00:00+02:00", "2026-10-05T17:00:00+02:00"],
+        "page_state": {
+            "shortStatus": short_status,
+            "exceptionStateIdentifier": exception_state,
+            "customerId": "private",
+            "trackingId": "TBA1",
+            "mapTracking": {"token": "private"},
+        },
+    }
+    original = normalize_parcel(record)
+    key = [ORDER_ID, "SHIPactive1", "1"]
+    if final:
+        client.restore_final_shipments([[*key, record, False]])
+        [stored] = client.final_shipments
+    else:
+        client.restore_moving_shipments([[*key, record, "2026-10-05T15:00:00+02:00"]])
+        [stored] = client.moving_shipments
+
+    restored = stored[3]
+    assert restored["page_state"] == {
+        "shortStatus": short_status,
+        "exceptionStateIdentifier": exception_state,
+    }
+    assert resolve_status(restored) is expected
+    assert restored["stops_away"] == record["stops_away"]
+    assert restored["delivery_window"] == record["delivery_window"]
+    normalized = normalize_parcel(restored)
+    for field in ("status", "barcode", "planned_from", "planned_to", "delivered_at"):
+        assert normalized[field] == original[field]
+
+
+@pytest.mark.parametrize(
+    ("body", "mime"),
+    [
+        (b"\xff\xd8\xffexample", "image/jpeg"),
+        (b"\x89PNG\r\n\x1a\nexample", "image/png"),
+        (b"RIFF\x04\x00\x00\x00WEBP", "image/webp"),
+    ],
+)
+async def test_photo_with_generic_content_type_requires_raster_signature(body, mime):
+    session = FakeSession()
+    session.add(
+        "GET", "amazonaws",
+        FakeResponse(body=body, content_type="application/octet-stream"),
+    )
+    assert await _client(session).async_fetch_photo(FAKE_PHOTO_URL) == (body, mime)
+
+
+async def test_photo_with_generic_content_type_rejects_html():
+    session = FakeSession()
+    session.add(
+        "GET", "amazonaws",
+        FakeResponse(body=b"<html>", content_type="application/octet-stream"),
+    )
+    with pytest.raises(AmazonApiError, match="unexpected delivery photo content type"):
+        await _client(session).async_fetch_photo(FAKE_PHOTO_URL)

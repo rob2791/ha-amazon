@@ -332,3 +332,41 @@ async def test_removal_without_a_refresh_token_skips_amazon(hass):
         await _remove(hass, entry)
 
     refresh.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("saved_options", "minor_version", "expected"),
+    [
+        ({}, 1, {"hand_off": True}),
+        ({"hand_off": True}, 1, {"hand_off": True}),
+        ({"hand_off": False}, 1, {"hand_off": False}),
+        ({"include_history": True}, 1, {"include_history": True, "hand_off": True}),
+        ({"hand_off": False}, 2, {"hand_off": False}),
+        ({}, 2, {}),
+    ],
+)
+async def test_hand_off_config_entry_migration(
+    hass, saved_options, minor_version, expected
+):
+    """HA setup migrates legacy defaults while respecting explicit choices."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=COUNTRY,
+        version=1,
+        minor_version=minor_version,
+        data={
+            CONF_COUNTRY: COUNTRY,
+            CONF_REFRESH_TOKEN: "refresh",
+            CONF_DEVICE_SERIAL: "SERIAL",
+        },
+        options=saved_options,
+    )
+    entry.add_to_hass(hass)
+
+    with patch(PARCELS, new=AsyncMock(return_value=[])):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.version == 1
+    assert entry.minor_version == 2
+    assert dict(entry.options) == expected

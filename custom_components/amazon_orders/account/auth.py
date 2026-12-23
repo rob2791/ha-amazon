@@ -21,6 +21,7 @@ APP_NAME = "Alexa Media Player"
 DEVICE_NAME = "Home Assistant Parcels"
 CALL_VERSION = "2.2.556530.0"
 FALLBACK_API_HOST = "api.amazon.com"
+# All storefronts use the global sign-in origin and the same return URL.
 LANDING_URL = "https://www.amazon.com/ap/maplanding"
 
 _DEVICE_ID_SUFFIX = "23413249564c5635564d32573831"
