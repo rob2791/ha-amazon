@@ -57,3 +57,20 @@ No real Amazon account credentials are needed for the tests. The follow-up revie
 verified the shared global sign-in callback, storefront domain tuple, retained
 status fields and the poll rescheduling wrapper in source. Regression tests cover
 these and the migration; full pytest execution remains outstanding.
+
+
+## Isolated CI
+
+The shared validation workflow at upstream commit
+`9f784852eb6cc3adcc6277a313b98c68ae3cc80c` delegates to mutable actions and
+checks out suite scripts without a ref. Instead of enabling it, this fork has
+its own `Security test suite` workflow, with official GitHub checkout and
+setup-python actions pinned to full commit SHAs, read-only contents permission,
+no secrets, no persisted Git credentials, no dependency cache, and a separate
+name that does not trigger the inherited Release workflow. It runs the same
+complete pytest suite and 95% coverage gate on a temporary runner; it does not
+run the upstream HACS, hassfest, lint, mypy or suite policy jobs. Python patch
+versions and packages resolved from the existing requirements-dev.txt are not
+fully locked; the workflow logs resolved versions for review. Do not enter
+Amazon credentials into GitHub Actions. Keep the inherited release and
+validation workflows disabled.
