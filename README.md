@@ -1,5 +1,7 @@
 # Amazon Parcel Tracker
 
+> Personal security-hardening fork: review [security changes and limitations](docs/security-hardening.md) before installing. US live-map support remains unverified.
+
 <!-- ha-marketplace:exclude-start -->
 [![Release](https://img.shields.io/github/v/release/ha-parcel-integrations/ha-amazon.svg)](https://github.com/ha-parcel-integrations/ha-amazon/releases)
 [![Downloads](https://img.shields.io/github/downloads/ha-parcel-integrations/ha-amazon/total.svg)](https://github.com/ha-parcel-integrations/ha-amazon/releases)
@@ -106,7 +108,7 @@ Open **Configure** on the integration entry:
 |---|---|---|---|
 | Delivered parcels | Filter by / amount | last 7 days | How long delivered parcels stay visible on the delivered sensor. Amazon is read as far back as this asks for, within the orders the first five pages of Amazon's order list show. |
 | Parcel history | Include status history | off | Adds a `history` attribute per parcel with each status update. |
-| Carrier integrations | Hand off parcels to carrier integrations | on | Passes parcels to the carrier's own integration. See below. |
+| Carrier integrations | Hand off parcels to carrier integrations | off | Passes parcels to the carrier's own integration. See below. |
 | Live driver tracking | Follow the Amazon driver on the map | off | Adds a driver tracker per parcel, updated every minute while Amazon's own fleet delivers it. See [Live driver tracking](#live-driver-tracking). |
 
 Polling isn't one of these settings: the integration polls on a dynamic,
@@ -139,7 +141,7 @@ hub for that postcode it stays listed here.
 The log says once that the courier was guessed, so you can tell us if it was
 right.
 
-- It is on by default and can be turned off under **Configure**; the last step
+- It is off by default and can be enabled under **Configure**; the last step
   of adding the integration asks about it too. Turning it off lists those parcels
   here again; they also stay in the carrier integrations.
 - If the carrier integration is not set up, the parcel simply stays here, and a
@@ -269,6 +271,7 @@ A ready-to-paste automation is in [`examples/automations/notify_with_delivery_ph
 
 Things to know:
 
+- **Security-hardened fork:** Photos may stop working on US and other storefronts until their exact download hosts and real response types are verified. See [security hardening](docs/security-hardening.md). Unknown hosts fail closed.
 - **Only Amazon's own fleet.** A parcel carried by Dragonfly, DHL or Colis Privé has no photo and no entity.
 - **It lasts as long as the parcel is in the delivered list** (see the retention option). The entity then goes away.
 - **Right after Home Assistant starts, the photo can take a moment to load.** It is downloaded in the background so it doesn't hold up the start.

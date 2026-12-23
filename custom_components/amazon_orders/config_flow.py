@@ -73,6 +73,7 @@ class AmazonConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle the UI-driven configuration flow for the Amazon integration."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialise the per-flow sign-in state."""

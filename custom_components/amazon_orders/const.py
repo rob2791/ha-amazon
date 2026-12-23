@@ -209,7 +209,7 @@ CONF_TRACKING_CODE = "tracking_code"
 CONF_CONTENTS = "contents"
 CONF_CONFIG_ENTRY_ID = "config_entry_id"
 CONF_POSTAL_CODE = "postal_code"
-DEFAULT_HAND_OFF = True
+DEFAULT_HAND_OFF = False
 DOCS_CARRIERS_URL = "https://ha-parcel-integrations.github.io/carriers/"
 HAND_OFF_CARRIERS = {
     "dhl_connect": ("dhl", "DHL", "dhl"),

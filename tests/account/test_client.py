@@ -390,7 +390,8 @@ async def test_exchanged_cookies_land_in_the_session_jar():
     assert cookie["session-id"]["domain"] == f".{COUNTRY}"
     assert cookie["session-id"]["path"] == "/"
     assert str(url) == f"https://www.{COUNTRY}/"
-    assert not stored[1][0]["at-main"]["secure"]
+    assert stored[1][0]["at-main"]["secure"]
+    assert stored[1][0]["at-main"]["httponly"]
 
 
 async def test_a_delivered_shipment_is_read_once_and_then_cached():
@@ -2221,3 +2222,161 @@ async def test_a_list_that_loads_in_chunks_is_read_chunk_by_chunk():
         "SHIP0000003",
     ]
     assert not any("startIndex=30" in url for url in _gets(session))
+
+
+@pytest.mark.parametrize("path", [
+    "http://www.amazon.nl/your-orders/orders",
+    "https://www.amazon.nl.evil.example/your-orders/orders",
+    "//evil.example/your-orders/orders",
+    "https://www.amazon.nl@evil.example/your-orders/orders",
+    "https://127.0.0.1/your-orders/orders",
+    "https://www.amazon.nl:8443/your-orders/orders",
+])
+async def test_storefront_rejects_untrusted_page_urls(path):
+    session = FakeSession()
+    with pytest.raises(AmazonApiError):
+        await _client(session)._fetch_page(path)
+    assert not session.calls
+
+
+async def test_storefront_stops_cross_origin_redirect():
+    session = FakeSession()
+    session.add("GET", "/orders", FakeResponse(
+        302, headers={"Location": "https://evil.example/"}
+    ))
+    with pytest.raises(AmazonApiError):
+        await _client(session)._fetch_page("/orders")
+    assert len(session.calls) == 1
+    assert session.calls[0][2]["allow_redirects"] is False
+
+
+async def test_storefront_follows_same_origin_get_redirect():
+    session = FakeSession()
+    session.add("GET", "/orders", FakeResponse(
+        302, headers={"Location": "/your-orders/order-details"}
+    ))
+    session.add("GET", "/your-orders/order-details", FakeResponse(body="order"))
+    assert await _client(session)._fetch_page("/orders") == "order"
+    assert len(session.calls) == 2
+
+
+@pytest.mark.parametrize("url", [
+    "https://attacker-bucket.s3.amazonaws.com/image.jpg",
+    "https://evil.example/photo.jpg",
+    "http://gb-prod-temp.s3.eu-west-1.amazonaws.com/image.jpg",
+])
+async def test_delivery_photo_rejects_untrusted_hosts(url):
+    session = FakeSession()
+    with pytest.raises(AmazonApiError):
+        await _client(session).async_fetch_photo(url)
+    assert not session.calls
+
+
+async def test_delivery_photo_rejects_non_image():
+    session = FakeSession()
+    session.add("GET", "amazonaws", FakeResponse(body=b"html", content_type="text/html"))
+    with pytest.raises(AmazonApiError):
+        await _client(session).async_fetch_photo(FAKE_PHOTO_URL)
+
+
+async def test_delivery_photo_rejects_oversized_chunked_response(monkeypatch):
+    monkeypatch.setattr("custom_components.amazon_orders.account.client.MAX_PHOTO_BYTES", 3)
+    session = FakeSession()
+    response = FakeResponse(body=b"jpeg", content_type="image/jpeg")
+    response.content_length = None
+    session.add("GET", "amazonaws", response)
+    with pytest.raises(AmazonApiError):
+        await _client(session).async_fetch_photo(FAKE_PHOTO_URL)
+
+
+async def test_delivery_photo_does_not_follow_redirect():
+    session = FakeSession()
+    session.add("GET", "amazonaws", FakeResponse(
+        302, headers={"Location": "https://evil.example/photo.jpg"}
+    ))
+    with pytest.raises(AmazonApiError):
+        await _client(session).async_fetch_photo(FAKE_PHOTO_URL)
+    assert len(session.calls) == 1
+    assert session.calls[0][2]["allow_redirects"] is False
+
+
+@pytest.mark.parametrize(
+    ("short_status", "exception_state", "promised_on", "expected", "final"),
+    [
+        ("OUT_FOR_DELIVERY", "NOT_APPLICABLE", None, ParcelStatus.OUT_FOR_DELIVERY, False),
+        ("PICKED_UP", "NOT_APPLICABLE", None, ParcelStatus.DELIVERED, True),
+        ("IN_TRANSIT", "UNTRACKABLE_POST_PROMISED_DELIVERY_DATE",
+         "2020-01-01", ParcelStatus.DELIVERED, True),
+    ],
+)
+def test_restored_legacy_page_state_retains_status_and_derived_fields(
+    short_status, exception_state, promised_on, expected, final
+):
+    client = _client(FakeSession())
+    record = {
+        "domain": "amazon.nl",
+        "order_id": ORDER_ID,
+        "shipment_id": "SHIPactive1",
+        "package_id": "1",
+        "tracking_id": "TBA1",
+        "seller": None,
+        "milestone": None,
+        "events": [],
+        "promised_on": promised_on,
+        "stops_away": 4,
+        "delivery_window": ["2026-10-05T15:00:00+02:00", "2026-10-05T17:00:00+02:00"],
+        "page_state": {
+            "shortStatus": short_status,
+            "exceptionStateIdentifier": exception_state,
+            "customerId": "private",
+            "trackingId": "TBA1",
+            "mapTracking": {"token": "private"},
+        },
+    }
+    original = normalize_parcel(record)
+    key = [ORDER_ID, "SHIPactive1", "1"]
+    if final:
+        client.restore_final_shipments([[*key, record, False]])
+        [stored] = client.final_shipments
+    else:
+        client.restore_moving_shipments([[*key, record, "2026-10-05T15:00:00+02:00"]])
+        [stored] = client.moving_shipments
+
+    restored = stored[3]
+    assert restored["page_state"] == {
+        "shortStatus": short_status,
+        "exceptionStateIdentifier": exception_state,
+    }
+    assert resolve_status(restored) is expected
+    assert restored["stops_away"] == record["stops_away"]
+    assert restored["delivery_window"] == record["delivery_window"]
+    normalized = normalize_parcel(restored)
+    for field in ("status", "barcode", "planned_from", "planned_to", "delivered_at"):
+        assert normalized[field] == original[field]
+
+
+@pytest.mark.parametrize(
+    ("body", "mime"),
+    [
+        (b"\xff\xd8\xffexample", "image/jpeg"),
+        (b"\x89PNG\r\n\x1a\nexample", "image/png"),
+        (b"RIFF\x04\x00\x00\x00WEBP", "image/webp"),
+    ],
+)
+async def test_photo_with_generic_content_type_requires_raster_signature(body, mime):
+    session = FakeSession()
+    session.add(
+        "GET", "amazonaws",
+        FakeResponse(body=body, content_type="application/octet-stream"),
+    )
+    assert await _client(session).async_fetch_photo(FAKE_PHOTO_URL) == (body, mime)
+
+
+async def test_photo_with_generic_content_type_rejects_html():
+    session = FakeSession()
+    session.add(
+        "GET", "amazonaws",
+        FakeResponse(body=b"<html>", content_type="application/octet-stream"),
+    )
+    with pytest.raises(AmazonApiError, match="unexpected delivery photo content type"):
+        await _client(session).async_fetch_photo(FAKE_PHOTO_URL)

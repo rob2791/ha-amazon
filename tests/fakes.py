@@ -28,6 +28,12 @@ class FakeResponse:
         self.headers = headers or {}
         self.url = SimpleNamespace(path=urlparse(url).path)
         self.content_type = content_type
+        self.content_length = len(body) if isinstance(body, bytes) else None
+        self.content = self
+
+    async def iter_chunked(self, size: int):
+        for offset in range(0, len(self._body), size):
+            yield self._body[offset : offset + size]
 
     async def read(self) -> Any:
         return self._body

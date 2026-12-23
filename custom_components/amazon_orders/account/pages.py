@@ -206,10 +206,9 @@ _BUSINESS_FILTERS = {
     "legalEntities": {"displayText": "All organizations", "id": "yoAllOrganizations"},
 }
 
-# A third-party map key, and the live map of a parcel on its way, which holds
-# the delivery address's coordinates: attributes and events would publish them.
-# Compared in lower case: amazon.com writes "hereMapsAPIKey" (#32).
-_STATE_DROP = {"heremapsapikey", "maptracking"}
+# Keep only fields actually used by the parser, never arbitrary embedded
+# customer information, tokens or third-party map credentials.
+_STATE_TEXT_FIELDS = ("trackingId", "timezone", "shortStatus", "exceptionStateIdentifier")
 # The live map's callout, seen on amazon.de (German, English) and amazon.fr.
 # amazon.fr ends its callout with a full stop.
 _STOPS_RE = re.compile(r"(\d+)\s" + STOPS_AWAY + r"[.!]?", re.IGNORECASE)
@@ -307,7 +306,33 @@ class LiveReading:
 
 
 def _drop_private(state: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in state.items() if k.lower() not in _STATE_DROP}
+    result = {
+        key: state[key] for key in _STATE_TEXT_FIELDS
+        if isinstance(state.get(key), str)
+    }
+    for key, field_name in (
+        ("progressTracker", "lastReachedMilestone"),
+        ("promise", "promiseMessage"),
+    ):
+        nested = state.get(key)
+        if isinstance(nested, dict) and isinstance(nested.get(field_name), str):
+            result[key] = {field_name: nested[field_name]}
+    return result
+
+
+def retained_status_state(state: dict[str, Any]) -> dict[str, Any]:
+    """Retain only inputs to resolve_status and assumed_delivered_on.
+
+    Milestone, promise date, delivery window, stops and tracking ID are
+    already derived onto the shipment record; live tokens stay in memory.
+    """
+    if not isinstance(state, dict):
+        return {}
+    return {
+        key: state[key]
+        for key in ("shortStatus", "exceptionStateIdentifier")
+        if isinstance(state.get(key), str)
+    }
 
 
 def looks_signed_out(page: str) -> bool:
@@ -1372,7 +1397,7 @@ def build_record(
         "items": [tile.title for tile in tiles],
         "pop_path": lead.pop_path,
         "track_path": track_path,
-        "page_state": track.state if track else {},
+        "page_state": retained_status_state(track.state) if track else {},
         "seller": seller,
         "ship_to_name": ship_to.get("name"),
         "ship_to_line1": ship_to.get("line1"),
